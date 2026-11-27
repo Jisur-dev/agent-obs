@@ -13,6 +13,13 @@ class LangChainInstrumentor:
     def __init__(self, tracer: Tracer):
         pass
 
+        
+    
+    def wrap_tool_call(self, request) -> None:
+        """Attach tracing callbacks to a LangChain object."""
+        pass
+    
+
     def instrument(self, chain_or_agent) -> None:
         """Attach tracing callbacks to a LangChain object."""
         pass
