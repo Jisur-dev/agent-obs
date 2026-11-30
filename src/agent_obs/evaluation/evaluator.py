@@ -90,5 +90,6 @@ class Evaluator:
     ) -> RegressionReport:
         # PART 2 starts here. It compares two versions. It receives two names.
         # the new version (candidate) comes FIRST, the old one (baseline) second
+        #the link between the evaluation and the regression test 
         """Run a candidate version in shadow mode against the current baseline."""
         pass
