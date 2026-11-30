@@ -7,7 +7,7 @@ class VersionDifferenceCalculator:
     """Calculates differences between the configurations of two Version objects"""
     
     @staticmethod
-    def compare(version_a: Version, version_b: Version) -> ConfigurationDiff:
+    def compare(version_a: Version, version_b: Version):
         """Compare the configurations of two versions and identify changed fields
 
         
