@@ -81,9 +81,6 @@ class Evaluator:
             
             return result
             # We give the result back to whoever called this method.      
-            
-            
-                
 
     def evaluate_shadow(
         self, candidate_version_id: str, baseline_version_id: str
