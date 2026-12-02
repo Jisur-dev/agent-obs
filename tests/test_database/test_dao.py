@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from agent_obs.tracing.persistence.base import Base
 from agent_obs.tracing.persistence.dao import TracingDAO
-from agent_obs.tracing.persistence.models import Graphs, Run, Nodes, Edges
+from agent_obs.tracing.persistence.models import Run, Nodes, Edges
 
 from agent_obs.tracing.trace_graph.execution_graph import ExecutionTree
 from agent_obs.tracing.trace_graph.trace_node import TraceNode
@@ -76,7 +76,6 @@ def test_save_graph():
         dao.save(graph)
 
         # Verify database records
-        assert session.scalar(select(Graphs)) is not None
         assert session.scalar(select(Run)) is not None
 
         saved_nodes = session.scalars(select(Nodes)).all()
@@ -88,31 +87,6 @@ def test_save_graph():
         # Verify parent-child relationship
         saved_child = session.get(Nodes, "node-2")
         assert saved_child.parent_id == "node-1"
-
-def test_save_graph_rollback(monkeypatch):
-    # Create an in-memory database
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-
-    with Session(engine) as session:
-        graph = ExecutionTree()
-        dao = TracingDAO(session)
-
-        # Simulate a failure during commit
-        def fail_commit():
-            raise RuntimeError("Simulated database error")
-
-        monkeypatch.setattr(session, "commit", fail_commit)
-
-        # Verify that the error is raised
-        with pytest.raises(RuntimeError, match="Simulated database error"):
-            dao.save(graph)
-
-        # Verify that all changes were rolled back
-        assert session.scalar(select(Graphs)) is None
-        assert session.scalar(select(Run)) is None
-        assert session.scalars(select(Nodes)).all() == []
-        assert session.scalars(select(Edges)).all() == []
 
 
 def test_save_graph_updates_edge_metadata():

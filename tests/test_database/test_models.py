@@ -1,7 +1,6 @@
 from sqlalchemy import create_engine, inspect
-from agent_obs.tracing.persistence.models import Base
 from sqlalchemy.orm import Session
-from agent_obs.tracing.persistence.models import Base, Graphs, Run , Nodes, Edges
+from agent_obs.tracing.persistence.models import Base,  Run , Nodes, Edges
 from agent_obs.tracing.trace_graph.enums import NodeType , EdgeType
 
 
@@ -14,41 +13,19 @@ def test_create_tables():
     inspector = inspect(engine)
     tables = inspector.get_table_names()
 
-    assert "graphs" in tables
+    assert "graphs" not in tables
     assert "runs" in tables
     assert "nodes" in tables
     assert "edges" in tables
 
 
-def test_graph_run_relationship():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-
-    with Session(engine) as session:
-        graph = Graphs()
-        run1 = Run()
-        run2 = Run()
-
-        graph.runs.append(run1)
-        graph.runs.append(run2)
-
-        session.add(graph)
-        session.commit()
-
-        assert len(graph.runs) == 2
-        assert run1.graph is graph
-        assert run2.graph is graph
-        assert run1.graph_id == graph.graph_id
-        assert run2.graph_id == graph.graph_id
-        assert run1.run_id != run2.run_id
 
 def test_run_nodes_relationship():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
 
     with Session(engine) as session:
-        graph = Graphs()
-        run = Run(graph=graph)
+        run = Run()
 
         node1 = Nodes(timestamp=1.0, node_type=NodeType.AGENT)
         node2 = Nodes(timestamp=2.0, node_type=NodeType.AGENT)
@@ -76,8 +53,7 @@ def test_node_parent_children_relationship():
     Base.metadata.create_all(engine)
 
     with Session(engine) as session:
-        graph = Graphs()
-        run = Run(graph=graph)
+        run = Run()
 
         parent = Nodes(timestamp=1.0, node_type=NodeType.AGENT)
         child1 = Nodes(timestamp=2.0, node_type=NodeType.LLM_CALL)
@@ -111,8 +87,7 @@ def test_run_edges_relationship():
     Base.metadata.create_all(engine)
 
     with Session(engine) as session:
-        graph = Graphs()
-        run = Run(graph=graph)
+        run = Run()
 
         node1 = Nodes(timestamp=1.0, node_type=NodeType.AGENT)
         node2 = Nodes(timestamp=2.0, node_type=NodeType.LLM_CALL)
@@ -149,9 +124,7 @@ def test_edge_source_target_relationship():
     Base.metadata.create_all(engine)
 
     with Session(engine) as session:
-        graph = Graphs()
-        run = Run(graph=graph)
-
+        run = Run()
         node1 = Nodes(timestamp=1.0, node_type=NodeType.AGENT)
         node2 = Nodes(timestamp=2.0, node_type=NodeType.LLM_CALL)
 

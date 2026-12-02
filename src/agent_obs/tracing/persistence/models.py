@@ -5,20 +5,12 @@ from ..trace_graph.enums import NodeType, EdgeType
 from .base import Base
 import uuid
 
-class Graphs(Base):
-    __tablename__ = "graphs"
-    graph_id : Mapped[int] = mapped_column(primary_key=True)
-
-
-    runs : Mapped[List["Run"]] = relationship(back_populates="graph")
 
 class Run(Base):
     __tablename__="runs"
     run_id : Mapped[str] = mapped_column(primary_key=True, default=lambda: str(uuid.uuid4()))
-    graph_id : Mapped[int] = mapped_column(ForeignKey("graphs.graph_id"))
 
 
-    graph : Mapped["Graphs"] = relationship(back_populates="runs")
     nodes : Mapped[List["Nodes"]] = relationship(back_populates="run")
     edges : Mapped[List["Edges"]] = relationship(back_populates="run")
 class Nodes(Base):
