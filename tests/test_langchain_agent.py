@@ -6,8 +6,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 
+from agent_obs.versioning import persistence
 from agent_obs.versioning.db import make_engine
-from agent_obs.versioning.integrations import langchain as langchain_integration
 from agent_obs.versioning.integrations.langchain import create_agent_obs
 from agent_obs.versioning.repository import SqliteVersionRepository
 
@@ -135,19 +135,22 @@ def get_time(city: str) -> str:
 
 @pytest.fixture
 def saved_versions(monkeypatch):
-    """Capture saved versions using an in-memory database."""
+    """Capture saved versions using an in-memory SQLite database."""
 
     versions = []
     engine = make_engine("sqlite://")
 
     monkeypatch.setattr(
-        langchain_integration,
+        persistence,
         "make_engine",
         lambda: engine,
     )
 
+    original_save = SqliteVersionRepository.save
+
     def capture_save(self, version):
         versions.append(version)
+        original_save(self, version)
 
     monkeypatch.setattr(
         SqliteVersionRepository,

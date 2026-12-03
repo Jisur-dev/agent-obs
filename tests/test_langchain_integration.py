@@ -1,24 +1,26 @@
-from unittest.mock import MagicMock, patch
-from uuid import UUID
+"""Tests for real LangChain agent construction and execution."""
 
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 
-from agent_obs.versioning.integrations.langchain import (
-    LangChainConfigurationAdapter,
-    create_agent_obs,
-)
+from agent_obs.versioning import persistence
+from agent_obs.versioning.db import make_engine
+from agent_obs.versioning.integrations.langchain import create_agent_obs
+from agent_obs.versioning.repository import SqliteVersionRepository
+
+SYSTEM_PROMPT = "You are a helpful weather assistant."
+
 
 # ---------------------------------------------------------------------
-# Test helpers
+# Real LangChain test objects
 # ---------------------------------------------------------------------
 
 
 class FakeChatModel(BaseChatModel):
-    """A lightweight LangChain chat model for integration testing."""
+    """Fake chat model used with a real LangChain agent."""
 
     model_name: str = "jisur-test-model"
     temperature: float = 0.2
@@ -28,7 +30,7 @@ class FakeChatModel(BaseChatModel):
         return "jisur-test-model"
 
     def bind_tools(self, tools, **kwargs):
-        """Allow LangChain create_agent to bind tools."""
+        """Allow LangChain to bind tools to the model."""
         return self
 
     def _generate(
@@ -43,277 +45,415 @@ class FakeChatModel(BaseChatModel):
         )
 
 
+class ToolCallingFakeChatModel(FakeChatModel):
+    """Fake model that requests a tool call before responding."""
+
+    def _generate(
+        self,
+        messages,
+        stop=None,
+        run_manager=None,
+        **kwargs,
+    ):
+        tool_message = next(
+            (message for message in messages if isinstance(message, ToolMessage)),
+            None,
+        )
+
+        if tool_message is None:
+            response = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "get_weather",
+                        "args": {"city": "Paris"},
+                        "id": "weather_call_1",
+                        "type": "tool_call",
+                    }
+                ],
+            )
+        else:
+            response = AIMessage(content="The weather in Paris is sunny.")
+
+        return ChatResult(generations=[ChatGeneration(message=response)])
+
+
+class MultiToolCallingFakeChatModel(FakeChatModel):
+    """Fake model that requests multiple tools in one turn."""
+
+    def _generate(
+        self,
+        messages,
+        stop=None,
+        run_manager=None,
+        **kwargs,
+    ):
+        tool_messages = [
+            message for message in messages if isinstance(message, ToolMessage)
+        ]
+
+        if not tool_messages:
+            response = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "get_weather",
+                        "args": {"city": "Paris"},
+                        "id": "weather_call_1",
+                        "type": "tool_call",
+                    },
+                    {
+                        "name": "get_time",
+                        "args": {"city": "Paris"},
+                        "id": "time_call_1",
+                        "type": "tool_call",
+                    },
+                ],
+            )
+        else:
+            response = AIMessage(content="Paris is sunny and the local time is 14:30.")
+
+        return ChatResult(generations=[ChatGeneration(message=response)])
+
+
 @tool
 def get_weather(city: str) -> str:
     """Get the weather for a given city."""
     return f"The weather in {city} is sunny."
 
 
-@pytest.fixture
-def configuration():
-    return {
-        "system_prompt": "You are a helpful assistant.",
-        "examples": [],
-        "tools": [
-            {"name": "search", "description": "Search the web"},
-        ],
-        "model": "gpt-4.1",
-        "model_parameters": {"temperature": 0.2},
-    }
+@tool
+def get_time(city: str) -> str:
+    """Get the local time for a city."""
+    return f"The local time in {city} is 14:30."
+
+
+# ---------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------
 
 
 @pytest.fixture
-def mocked_integration(configuration):
-    """Mock LangChain and versioning dependencies."""
+def saved_versions(monkeypatch):
+    """Capture saved versions using an in-memory SQLite database."""
 
-    with (
-        patch(
-            "agent_obs.versioning.integrations.langchain.create_agent"
-        ) as mock_create_agent,
-        patch(
-            "agent_obs.versioning.integrations.langchain."
-            "LangChainConfigurationAdapter.extract"
-        ) as mock_extract,
-        patch(
-            "agent_obs.versioning.integrations.langchain.make_engine"
-        ) as mock_make_engine,
-        patch("agent_obs.versioning.integrations.langchain.init_db"),
-        patch(
-            "agent_obs.versioning.integrations.langchain.make_session_factory"
-        ) as mock_make_session_factory,
-        patch(
-            "agent_obs.versioning.integrations.langchain.SqliteVersionRepository"
-        ) as mock_repository_class,
-        patch(
-            "agent_obs.versioning.integrations.langchain.VersioningService"
-        ) as mock_service_class,
-    ):
-        expected_agent = MagicMock(name="langchain_agent")
-        mock_repository = mock_repository_class.return_value
+    versions = []
+    engine = make_engine("sqlite://")
 
-        mock_create_agent.return_value = expected_agent
-        mock_extract.return_value = configuration
-        mock_make_engine.return_value = MagicMock()
-        mock_make_session_factory.return_value = MagicMock()
-        mock_service_class.return_value = MagicMock()
+    monkeypatch.setattr(
+        persistence,
+        "make_engine",
+        lambda: engine,
+    )
 
-        yield {
-            "agent": expected_agent,
-            "create_agent": mock_create_agent,
-            "extract": mock_extract,
-            "repository_class": mock_repository_class,
-            "repository": mock_repository,
-            "service_class": mock_service_class,
-            "service": mock_service_class.return_value,
-            "configuration": configuration,
+    original_save = SqliteVersionRepository.save
+
+    def capture_save(self, version):
+        versions.append(version)
+        original_save(self, version)
+
+    monkeypatch.setattr(
+        SqliteVersionRepository,
+        "save",
+        capture_save,
+    )
+
+    return versions
+
+
+# ---------------------------------------------------------------------
+# Real agent construction and execution
+# ---------------------------------------------------------------------
+
+
+def test_create_agent_obs_returns_real_langchain_agent(saved_versions):
+    """The wrapper creates and returns an actual LangChain agent."""
+
+    agent = create_agent_obs(
+        model=FakeChatModel(),
+        tools=[get_weather],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+    assert agent is not None
+    assert callable(agent.invoke)
+    assert len(saved_versions) == 1
+
+
+def test_real_langchain_agent_can_invoke_model(saved_versions):
+    """A real LangChain agent can execute a model invocation."""
+
+    agent = create_agent_obs(
+        model=FakeChatModel(),
+        tools=[],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Hello!",
+                }
+            ]
         }
-
-
-# ---------------------------------------------------------------------
-# Agent creation
-# ---------------------------------------------------------------------
-
-
-def test_create_agent_obs_returns_langchain_agent(mocked_integration):
-    """The wrapper returns the agent created by LangChain."""
-
-    mocks = mocked_integration
-
-    result = create_agent_obs(
-        model="gpt-4.1",
-        tools=["search_tool"],
-        system_prompt="You are a helpful assistant.",
     )
 
-    assert result is mocks["agent"]
+    assert "messages" in result
+    assert result["messages"][-1].content == "Test response"
 
 
-def test_create_agent_obs_forwards_arguments(mocked_integration):
-    """The wrapper forwards factory arguments to LangChain."""
+def test_real_langchain_agent_executes_tool(saved_versions):
+    """A real LangChain agent can execute a tool requested by its model."""
 
-    mocks = mocked_integration
-    checkpointer = MagicMock()
-
-    create_agent_obs(
-        model="gpt-4.1",
-        tools=["search_tool"],
-        system_prompt="Test prompt",
-        checkpointer=checkpointer,
-        debug=True,
+    agent = create_agent_obs(
+        model=ToolCallingFakeChatModel(),
+        tools=[get_weather],
+        system_prompt=SYSTEM_PROMPT,
     )
 
-    mocks["create_agent"].assert_called_once_with(
-        model="gpt-4.1",
-        tools=["search_tool"],
-        system_prompt="Test prompt",
-        checkpointer=checkpointer,
-        debug=True,
+    result = agent.invoke(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "What is the weather in Paris?",
+                }
+            ]
+        }
     )
 
+    messages = result["messages"]
 
-@pytest.mark.parametrize(
-    "tools",
-    [
-        pytest.param(None, id="none"),
-        pytest.param([], id="empty-list"),
-    ],
-)
-def test_create_agent_obs_without_tools(mocked_integration, tools):
-    """None and empty tools are normalized to an empty list."""
-
-    mocks = mocked_integration
-
-    create_agent_obs(
-        model="gpt-4.1",
-        tools=tools,
-        system_prompt="Test prompt",
-    )
-
-    assert mocks["create_agent"].call_args.kwargs["tools"] == []
-
-
-def test_create_agent_obs_with_generator_tools(mocked_integration):
-    """Generator tools are consumed and forwarded as a list."""
-
-    mocks = mocked_integration
-    tools = (tool for tool in ["tool_a", "tool_b"])
-
-    create_agent_obs(
-        model="gpt-4.1",
-        tools=tools,
-        system_prompt="Test prompt",
-    )
-
-    assert mocks["create_agent"].call_args.kwargs["tools"] == [
-        "tool_a",
-        "tool_b",
+    tool_messages = [
+        message for message in messages if isinstance(message, ToolMessage)
     ]
 
+    assert len(tool_messages) == 1
+    assert tool_messages[0].name == "get_weather"
+    assert tool_messages[0].content == "The weather in Paris is sunny."
 
-def test_create_agent_obs_with_none_system_prompt(mocked_integration):
-    """A None system prompt is normalized when passed to the adapter."""
-
-    mocks = mocked_integration
-
-    create_agent_obs(
-        model="gpt-4.1",
-        tools=[],
-        system_prompt=None,
-    )
-
-    mocks["extract"].assert_called_once()
-    assert mocks["extract"].call_args.kwargs["system_prompt"] is None
+    assert messages[-1].content == "The weather in Paris is sunny."
 
 
-# ---------------------------------------------------------------------
-# Version creation and persistence
-# ---------------------------------------------------------------------
-def test_create_agent_obs_saves_expected_version(mocked_integration):
-    """The wrapper commits a version with the expected configuration."""
+def test_real_agent_configuration_is_saved(saved_versions):
+    """The real LangChain agent configuration is captured in a version."""
 
-    mocks = mocked_integration
-
-    create_agent_obs(
-        model="gpt-4.1",
-        tools=["search_tool"],
-        system_prompt="Test prompt",
-    )
-
-    mocks["repository_class"].assert_called_once()
-
-    generated_agent_id = mocks["repository_class"].call_args.args[0]
-    UUID(generated_agent_id)
-
-    mocks["service"].commit.assert_called_once()
-
-    kwargs = mocks["service"].commit.call_args.kwargs
-    assert kwargs["author"] == "unknown"
-    assert kwargs["message"] == "Automatic configuration snapshot"
-
-    agent_configuration = kwargs["configuration"]
-
-    assert (
-        agent_configuration.prompt.system_prompt
-        == (mocks["configuration"]["system_prompt"])
-    )
-    assert agent_configuration.prompt.model == "gpt-4.1"
-
-
-# ---------------------------------------------------------------------
-# Error handling
-# ---------------------------------------------------------------------
-
-
-def test_does_not_save_if_agent_creation_fails(mocked_integration):
-    """No version is saved if LangChain agent creation fails."""
-
-    mocks = mocked_integration
-    mocks["create_agent"].side_effect = RuntimeError("Agent creation failed")
-
-    with pytest.raises(RuntimeError, match="Agent creation failed"):
-        create_agent_obs(
-            model="gpt-4.1",
-            tools=[],
-            system_prompt="Test prompt",
-        )
-
-    mocks["extract"].assert_not_called()
-    mocks["service"].commit.assert_not_called()
-    mocks["repository"].save.assert_not_called()
-
-
-def test_does_not_save_if_extraction_fails(mocked_integration):
-    """No version is saved if configuration extraction fails."""
-
-    mocks = mocked_integration
-    mocks["extract"].side_effect = ValueError("Extraction failed")
-
-    with pytest.raises(ValueError, match="Extraction failed"):
-        create_agent_obs(
-            model="gpt-4.1",
-            tools=[],
-            system_prompt="Test prompt",
-        )
-
-    mocks["service"].commit.assert_not_called()
-    mocks["repository"].save.assert_not_called()
-
-
-# ---------------------------------------------------------------------
-# LangChain configuration extraction
-# ---------------------------------------------------------------------
-
-
-def test_adapter_extracts_real_langchain_tool():
-    """Adapter extracts metadata from a real LangChain tool."""
-
-    result = LangChainConfigurationAdapter.extract(
-        model="gpt-4.1",
+    agent = create_agent_obs(
+        model=FakeChatModel(),
         tools=[get_weather],
-        system_prompt="You are a weather assistant.",
+        system_prompt=SYSTEM_PROMPT,
     )
 
-    assert result["system_prompt"] == "You are a weather assistant."
-    assert result["model"] == "gpt-4.1"
-    assert len(result["tools"]) == 1
-    assert result["tools"][0]["name"] == "get_weather"
-    assert result["tools"][0]["description"] == ("Get the weather for a given city.")
-    assert result["tools"][0]["args"]["city"]["type"] == "string"
+    assert agent is not None
+    assert len(saved_versions) == 1
+
+    version = saved_versions[0]
+    prompt = version.configuration.prompt
+
+    assert prompt.system_prompt == SYSTEM_PROMPT
+
+    assert len(prompt.tools) == 1
+    assert prompt.tools[0]["name"] == "get_weather"
+    assert prompt.tools[0]["description"] == "Get the weather for a given city."
+
+    assert prompt.model == "jisur-test-model"
+    assert prompt.model_parameters["temperature"] == 0.2
+
+    assert isinstance(version.fingerprint, str)
+    assert version.fingerprint
+
+    assert version.author == "unknown"
+    assert version.message == "Automatic configuration snapshot"
+    assert version.parent_version_id is None
 
 
-def test_adapter_extracts_real_langchain_model():
-    """Adapter extracts model name and parameters from a chat model."""
+# ---------------------------------------------------------------------
+# Configuration edge cases
+# ---------------------------------------------------------------------
+
+
+def test_agent_with_no_tools(saved_versions):
+    """An agent can be created and invoked without tools."""
+
+    agent = create_agent_obs(
+        model=FakeChatModel(),
+        tools=[],
+        system_prompt="You are a simple assistant.",
+    )
+
+    result = agent.invoke({"messages": [{"role": "user", "content": "Hello"}]})
+
+    assert result["messages"][-1].content == "Test response"
+    assert len(saved_versions) == 1
+
+    prompt = saved_versions[0].configuration.prompt
+
+    assert prompt.tools == []
+    assert prompt.system_prompt == "You are a simple assistant."
+
+
+def test_agent_with_multiple_tools(saved_versions):
+    """An agent can be configured with multiple tools."""
+
+    agent = create_agent_obs(
+        model=FakeChatModel(),
+        tools=[get_weather, get_time],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+    assert agent is not None
+    assert callable(agent.invoke)
+    assert len(saved_versions) == 1
+
+    prompt = saved_versions[0].configuration.prompt
+
+    tool_names = [tool["name"] for tool in prompt.tools]
+
+    assert tool_names == ["get_weather", "get_time"]
+
+
+def test_agent_with_custom_model_configuration(saved_versions):
+    """Different model parameters are captured in the configuration."""
 
     model = FakeChatModel(
-        model_name="jisur-test-model",
-        temperature=0.2,
+        model_name="custom-model",
+        temperature=0.8,
     )
 
-    result = LangChainConfigurationAdapter.extract(
+    create_agent_obs(
         model=model,
         tools=[],
-        system_prompt="You are a helpful assistant.",
+        system_prompt=SYSTEM_PROMPT,
     )
 
-    assert "jisur-test-model" in str(result["model"])
-    assert result["model_parameters"]["temperature"] == 0.2
+    prompt = saved_versions[0].configuration.prompt
+
+    assert prompt.model == "custom-model"
+    assert prompt.model_parameters["temperature"] == 0.8
+
+
+def test_agent_with_different_system_prompt(saved_versions):
+    """A custom system prompt is preserved in the version."""
+
+    custom_prompt = (
+        "You are an expert financial assistant. "
+        "Always explain your calculations clearly."
+    )
+
+    create_agent_obs(
+        model=FakeChatModel(),
+        tools=[],
+        system_prompt=custom_prompt,
+    )
+
+    prompt = saved_versions[0].configuration.prompt
+
+    assert prompt.system_prompt == custom_prompt
+
+
+def test_agent_with_empty_system_prompt(saved_versions):
+    """An empty system prompt is accepted and preserved."""
+
+    create_agent_obs(
+        model=FakeChatModel(),
+        tools=[],
+        system_prompt="",
+    )
+
+    prompt = saved_versions[0].configuration.prompt
+
+    assert prompt.system_prompt == ""
+
+
+def test_agent_with_long_system_prompt(saved_versions):
+    """A long system prompt is preserved without truncation."""
+
+    long_prompt = (
+        "You are a specialized assistant. Follow the instructions carefully. "
+    ) * 200
+
+    create_agent_obs(
+        model=FakeChatModel(),
+        tools=[],
+        system_prompt=long_prompt,
+    )
+
+    prompt = saved_versions[0].configuration.prompt
+
+    assert prompt.system_prompt == long_prompt
+    assert len(prompt.system_prompt) == len(long_prompt)
+
+
+# ---------------------------------------------------------------------
+# Complex tool execution
+# ---------------------------------------------------------------------
+
+
+def test_agent_executes_multiple_tools(saved_versions):
+    """An agent can execute multiple tools in one model turn."""
+
+    agent = create_agent_obs(
+        model=MultiToolCallingFakeChatModel(),
+        tools=[get_weather, get_time],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Give me the weather and local time in Paris.",
+                }
+            ]
+        }
+    )
+
+    messages = result["messages"]
+
+    tool_messages = [
+        message for message in messages if isinstance(message, ToolMessage)
+    ]
+
+    assert len(tool_messages) == 2
+
+    tool_names = {message.name for message in tool_messages}
+
+    assert tool_names == {"get_weather", "get_time"}
+
+    tool_results = {message.name: message.content for message in tool_messages}
+
+    assert tool_results["get_weather"] == "The weather in Paris is sunny."
+    assert tool_results["get_time"] == "The local time in Paris is 14:30."
+
+    assert messages[-1].content == "Paris is sunny and the local time is 14:30."
+
+
+# ---------------------------------------------------------------------
+# Fingerprint consistency and configuration changes
+# ---------------------------------------------------------------------
+
+
+def test_identical_configurations_produce_same_fingerprint(
+    saved_versions,
+):
+    """Identical configurations produce identical fingerprints."""
+
+    for _ in range(2):
+        create_agent_obs(
+            model=FakeChatModel(
+                model_name="jisur-test-model",
+                temperature=0.2,
+            ),
+            tools=[get_weather],
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+    assert len(saved_versions) == 2
+
+    first_fingerprint = saved_versions[0].fingerprint
+    second_fingerprint = saved_versions[1].fingerprint
+
+    assert first_fingerprint == second_fingerprint
