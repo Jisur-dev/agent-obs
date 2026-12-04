@@ -37,7 +37,7 @@ export default function Aside({ activeId, onNavigate }) {
             <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
           </svg>
         </div>
-        <span className="brand__name">Jisur</span>
+        <span className="brand__name">Jisur-جسر</span>
       </div>
 
       {NAV_GROUPS.map((group) => (
