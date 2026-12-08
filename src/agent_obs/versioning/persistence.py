@@ -34,8 +34,3 @@ class VersioningPersistence:
     def close(self):
         """Release database resources."""
         self.engine.dispose()
-
-
-def create_default_persistence(agent_id: str | None = None):
-    """Create the default SQLite persistence component."""
-    return VersioningPersistence(agent_id=agent_id)

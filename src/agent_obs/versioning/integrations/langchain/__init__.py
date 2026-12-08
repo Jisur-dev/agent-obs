@@ -1,10 +1,10 @@
 from .agent_creator import AgentCreator
 from .adapter import LangChainConfigurationAdapter
-from ...persistence import create_default_persistence
+from ...persistence import VersioningPersistence
 
 
 def create_agent_obs(model, tools=None, system_prompt=None, **kwargs):
-    persistence = create_default_persistence()
+    persistence = VersioningPersistence()
 
     try:
         creator = AgentCreator(persistence)
