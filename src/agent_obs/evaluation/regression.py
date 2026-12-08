@@ -2,16 +2,7 @@
 
 from __future__ import annotations
 
-import statistics  # gives us mean() and variance()
 from dataclasses import dataclass
-
-
-class EvalResult:
-    """Scores of one version of the agent."""
-
-    def __init__(self, version_id, scores):
-        self.version_id = version_id  # e.g. "v1" or "v2"
-        self.scores = scores  # e.g. {"accuracy": [0.9, 0.8, 0.85]} -> 3 test cases
 
 
 @dataclass
@@ -24,68 +15,66 @@ class RegressionReport:
     metric_deltas: dict[str, float]
     likely_causes: list[str]
 
+class Tester:
+    """Tests a prompt version and stores its metrics."""
 
+    def __init__(self):
+        self.results: dict[str, EvalResult] = {}  # keeps every tested version, keyed by version_id
+
+    def test_version(self, version_id: str, config: dict, metrics: dict[str, float]) -> EvalResult:
+        result = EvalResult(version_id, config, metrics)  # package this version's details into one object
+        self.results[version_id] = result                 # save it so it can be reused as a baseline later
+        return result
 class RegressionDetector:
-    """Compares EvalResults with a significance test and lists likely causes."""
+    """Compares candidate metrics to baseline and flags drops bigger than the threshold."""
 
     def __init__(self, significance_threshold: float = 0.05):
-        # if p-value < threshold, the change is real; otherwise it is probably luck
-        self.significance_threshold = significance_threshold
+        self.significance_threshold = significance_threshold  # e.g. 0.05 = a 5% drop counts as regression
 
-    def detect(self, baseline, candidate, config_diff) -> RegressionReport:
-        """Determine whether the candidate regressed and rank likely causes."""
-        metric_deltas = {}  # change of each metric
-        is_regression = False  # assume no regression until proven otherwise
-        for metric, old_scores in baseline.scores.items():
-            if metric not in candidate.scores:  # can't compare a missing metric
+    def detect(self, baseline: EvalResult, candidate: EvalResult, config_diff: dict) -> RegressionReport:
+        metric_deltas = {}       # will hold candidate - baseline for each metric
+        regressed_metrics = []   # will hold the names of metrics that dropped too much
+
+        for metric, base_value in baseline.metrics.items():   # go through every metric measured on the baseline
+            cand_value = candidate.metrics.get(metric)        # get the same metric's value on the candidate
+            if cand_value is None:                            # skip metrics the candidate doesn't have
                 continue
-            new_scores = candidate.scores[metric]
-            # delta = new average - old average (we assume higher = better)
-            delta = statistics.mean(new_scores) - statistics.mean(old_scores)
-            metric_deltas[metric] = delta
-            # a drop only counts if it is statistically significant
-            if delta < 0 and self.get_p_value(old_scores, new_scores) < self.significance_threshold:
-                is_regression = True
-        # explain the regression only if there is one
-        causes = self.find_causes(config_diff) if is_regression else []
-        return RegressionReport(baseline.version_id, candidate.version_id,
-                                is_regression, metric_deltas, causes)
 
-    def get_p_value(self, old_scores, new_scores):
-        # is the difference real or just luck?
-        if len(old_scores) < 2 or len(new_scores) < 2:
-            return 1.0  # too few scores to measure anything: "not sure"
-        diff = statistics.mean(new_scores) - statistics.mean(old_scores)
-        # noise = how much scores jump around by luck (more variance = more noise)
-        noise = (statistics.variance(old_scores) / len(old_scores)
-                 + statistics.variance(new_scores) / len(new_scores)) ** 0.5
-        if noise == 0:  # avoid dividing by zero
-            return 0.0 if diff != 0 else 1.0
-        t = diff / noise  # the difference measured in "noise units"
-        # big |t| -> small p-value -> the difference is probably real
-        return 2 * statistics.NormalDist().cdf(-abs(t))
+            delta = cand_value - base_value   # positive = improved, negative = got worse
+            metric_deltas[metric] = delta      # record the change for this metric
 
-    def find_causes(self, config_diff):
-        # rank the changed config fields, biggest change first
-        # config_diff example: {"temperature": (0.2, 0.4)} -> (old, new)
-        causes = []
-        for name, (old_value, new_value) in config_diff.items():
-            # numbers: relative change (0.2 -> 0.4 = 1.0); text: fixed score of 1
-            if isinstance(old_value, (int, float)) and old_value != 0:
-                score = abs(new_value - old_value) / abs(old_value)
-            else:
-                score = 1
-            causes.append((score, f"{name}: {old_value} -> {new_value}"))
-        causes.sort(reverse=True)  # biggest score first
-        return [text for _, text in causes]  # keep only the texts
+            if base_value != 0 and (delta / base_value) < -self.significance_threshold:
+                # relative drop (delta / base_value) exceeds the allowed threshold -> flag it
+                regressed_metrics.append(metric)
 
+        is_regression = len(regressed_metrics) > 0  # True as soon as one metric regressed
 
-'''# small test: run the file to try it
+        likely_causes = (
+            [f"{field}: {old} -> {new}" for field, (old, new) in config_diff.items()]
+            if is_regression else []
+        )  # only explain the regression if one actually happened
+
+        return RegressionReport(
+            baseline_version_id=baseline.version_id,
+            candidate_version_id=candidate.version_id,
+            is_regression=is_regression,
+            metric_deltas=metric_deltas,
+            likely_causes=likely_causes,
+        )
 if __name__ == "__main__":
-    v1 = EvalResult("v1", {"accuracy": [0.9, 0.85, 0.92, 0.88, 0.9, 0.91]})
-    v2 = EvalResult("v2", {"accuracy": [0.7, 0.65, 0.72, 0.68, 0.7, 0.71]})
-    changes = {"temperature": (0.2, 0.4), "system_prompt": ("old", "new")}
-    report = RegressionDetector().detect(v1, v2, changes)
-    print("Regression:", report.is_regression, "| Deltas:", report.metric_deltas)
-    print("Causes:", report.likely_causes)
-    '''
+    tester = Tester()  # create one tester to run both versions through
+
+    # test v1 first: this becomes the baseline everything else is measured against
+    baseline = tester.test_version("v1", {"temperature": 0.2}, {"accuracy": 0.85, "latency": 1.2})
+
+    # test v2 next: its metrics will be compared back to v1's
+    candidate = tester.test_version("v2", {"temperature": 0.4}, {"accuracy": 0.70, "latency": 1.1})
+
+    config_diff = {"temperature": (0.2, 0.4)}  # what actually changed between the two versions' configs
+
+    detector = RegressionDetector(significance_threshold=0.05)  # flag drops bigger than 5%
+    report = detector.detect(baseline, candidate, config_diff)  # run the comparison
+
+    print(f"Regression detected: {report.is_regression}")
+    print(f"Metric deltas: {report.metric_deltas}")
+    print(f"Likely causes: {report.likely_causes}")    
