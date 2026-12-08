@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from ..tracing.tracer import Tracer
+from typing import TYPE_CHECKING, Any
 
+from ..tracing.tracer import Tracer
 
 class CrewAIInstrumentor:
     """Attaches a Tracer to a CrewAI crew so multi-agent runs are traced

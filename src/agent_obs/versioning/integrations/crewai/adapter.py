@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from agent_obs.versioning.integrations.crewai import agent
+from openai import skills
+
 from ...artifact import AgentConfiguration, PromptArtifact
 
 if TYPE_CHECKING:
@@ -22,7 +25,7 @@ class CrewAIAdapter:
     """
 
     @staticmethod
-    def _describe_llm(llm: BaseLLM | str | None) -> tuple[str, dict[str, float | int]]:
+    def _describe_llm(llm: BaseLLM | str | None) -> tuple[str, dict[str, Any]]:
         """Turn a CrewAI LLM into plain data that can be fingerprinted.
 
         CrewAI replaces the ``llm=`` value with a provider object (for example
@@ -47,8 +50,10 @@ class CrewAIAdapter:
 
         model = getattr(llm, "model", "") or ""
         params: dict[str, float | int] = {}
+        
+        LLM_PARAMS: list[str] = ["temperature", "top_p", "max_tokens"]
 
-        for name in ("temperature", "top_p", "max_tokens"):
+        for name in LLM_PARAMS:
             value = getattr(llm, name, None)
 
             if value is not None:
@@ -70,6 +75,9 @@ class CrewAIAdapter:
         Returns:
             dict[str, Any]: A dict with ``name`` (str), ``description`` (str)
                 and ``args_schema`` (dict, or None if the tool has no schema).
+        """
+        """ 
+           model_json_schema works from v 1.15.8 to v 1.15.27
         """
         schema = None
         args_schema = getattr(tool, "args_schema", None)
@@ -113,7 +121,7 @@ class CrewAIAdapter:
     def _build_system_prompt(agent: Agent) -> str:
         """Combine the agent's role, goal and backstory into one system prompt.
 
-        CrewAI has no single system prompt field. These three fields are what
+        CrewAI has no single system prompt field. These Ten fields are what
         CrewAI puts into the prompt, so together they define the agent's
         instructions.
 
@@ -123,10 +131,21 @@ class CrewAIAdapter:
         Returns:
             str: The three fields on separate lines, each with a label.
         """
+        
+        skills = getattr(agent, "skills", None)
+        skill_names = sorted(getattr(s, "name", str(s)) for s in skills or [])
+        
         return (
             f"Role: {agent.role}\n"
             f"Goal: {agent.goal}\n"
-            f"Backstory: {agent.backstory}"
+            f"Backstory: {agent.backstory}\n"
+            f"systemTemplate: {agent.system_template}\n"
+            f"promptTemplate: {agent.prompt_template}\n"
+            f"responseTemplate: {agent.response_template}\n"
+            f"useSystemPrompt: {agent.use_system_prompt}\n"
+            f"injectDate: {agent.inject_date}\n"
+            f"dateFormat: {agent.date_format}\n"
+            f"skills: {', '.join(skill_names)}"
         )
 
     @staticmethod
