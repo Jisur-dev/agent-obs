@@ -5,14 +5,16 @@ import pytest
 
 crewai = pytest.importorskip("crewai")
 
-from crewai.tools import tool  # noqa: E402
+from crewai.tools import tool  
 
-from agent_obs.versioning.integrations.crewai import (  # noqa: E402
+from agent_obs.versioning.integrations.crewai import (  
+    AgentCreator,
     CrewAIAdapter,
-    create_agent,
 )
-from agent_obs.versioning.repository import VersionRepository  # noqa: E402
-from agent_obs.versioning.service import VersioningService  # noqa: E402
+from agent_obs.versioning.repository import VersionRepository  
+from agent_obs.versioning.service import VersioningService  
+
+create_agent = AgentCreator.create_agent
 
 AGENT_KWARGS = {
     "role": "Researcher",

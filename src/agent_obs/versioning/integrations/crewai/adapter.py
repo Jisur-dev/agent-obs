@@ -4,18 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from agent_obs.versioning.integrations.crewai import agent
-from openai import skills
-
 from ...artifact import AgentConfiguration, PromptArtifact
-
-from base_adapter import BaseConfigurationAdapter
+from ..base_adapter import BaseConfigurationAdapter
 
 if TYPE_CHECKING:
     from crewai import Agent
     from crewai.llms.base_llm import BaseLLM
     from crewai.tools import BaseTool
-
 
 class CrewAIAdapter(BaseConfigurationAdapter):
     """Map a CrewAI Agent onto the shared AgentConfiguration schema.
@@ -175,7 +170,7 @@ class CrewAIAdapter(BaseConfigurationAdapter):
             response_schema=None,
         )
 
-        guardrail = CrewAIAdapter.extract_guardrail(agent.guardrail)
+        guardrail = CrewAIAdapter._describe_guardrail(agent.guardrail)
 
         return AgentConfiguration(
             prompt=prompt,

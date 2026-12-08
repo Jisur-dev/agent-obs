@@ -2,8 +2,7 @@
 from abc import ABC, abstractmethod
 from typing import Any
 
-from versioning.artifact import AgentConfiguration
-
+from ..artifact import AgentConfiguration
 
 class BaseConfigurationAdapter(ABC):
     """Base adapter for extracting agent configurations."""
