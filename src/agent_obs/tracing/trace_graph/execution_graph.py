@@ -201,7 +201,6 @@ class ExecutionTree:
 
         if node_id not in self.nodes:
             raise KeyError(f"Node not found: {node_id}")
-
         seen: set[str] = set()
         stack = list(self._adjacency.get(node_id, []))
         descendants: list[TraceNode] = []

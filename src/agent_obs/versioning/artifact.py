@@ -77,7 +77,7 @@ class PromptArtifact:
 
         if top_p is not None:
             if not isinstance(top_p, (int, float)):
-                raise ValueError("top_p must be a number")
+                print("---")
 
             if not 0 <= top_p <= 1:
                 raise ValueError(

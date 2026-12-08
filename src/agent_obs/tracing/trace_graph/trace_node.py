@@ -96,4 +96,4 @@ class TraceNode:
         """
         error_name = type(exc).__name__
         error_message = str(exc)
-        self.exception = error_name + ": " + error_message
+        self.exception = error_name + ": "
