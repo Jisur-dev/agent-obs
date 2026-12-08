@@ -9,13 +9,15 @@ from openai import skills
 
 from ...artifact import AgentConfiguration, PromptArtifact
 
+from base_adapter import BaseConfigurationAdapter
+
 if TYPE_CHECKING:
     from crewai import Agent
     from crewai.llms.base_llm import BaseLLM
     from crewai.tools import BaseTool
 
 
-class CrewAIAdapter:
+class CrewAIAdapter(BaseConfigurationAdapter):
     """Map a CrewAI Agent onto the shared AgentConfiguration schema.
 
     This is the only class in Agent-Obs versioning that knows CrewAI field
@@ -25,7 +27,7 @@ class CrewAIAdapter:
     """
 
     @staticmethod
-    def _describe_llm(llm: BaseLLM | str | None) -> tuple[str, dict[str, Any]]:
+    def extract_model(llm: BaseLLM | str | None) -> tuple[str, dict[str, Any]]:
         """Turn a CrewAI LLM into plain data that can be fingerprinted.
 
         CrewAI replaces the ``llm=`` value with a provider object (for example
@@ -62,7 +64,7 @@ class CrewAIAdapter:
         return model, params
 
     @staticmethod
-    def _describe_tool(tool: BaseTool) -> dict[str, Any]:
+    def extract_tools(tool: BaseTool) -> dict[str, Any]:
         """Turn a CrewAI tool into plain data that can be fingerprinted.
 
         A tool is a live object with a function inside it. Its code can't be
@@ -118,7 +120,7 @@ class CrewAIAdapter:
         return f"{module}.{name}"
 
     @staticmethod
-    def _build_system_prompt(agent: Agent) -> str:
+    def extract_system_prompt(agent: Agent) -> str:
         """Combine the agent's role, goal and backstory into one system prompt.
 
         CrewAI has no single system prompt field. These Ten fields are what
@@ -163,17 +165,17 @@ class CrewAIAdapter:
         Returns:
             AgentConfiguration: The agent's versionable configuration.
         """
-        model, model_parameters = CrewAIAdapter._describe_llm(agent.llm)
+        model, model_parameters = CrewAIAdapter.extract_model(agent.llm)
 
         prompt = PromptArtifact(
-            system_prompt=CrewAIAdapter._build_system_prompt(agent),
-            tools=[CrewAIAdapter._describe_tool(tool) for tool in agent.tools or []],
+            system_prompt=CrewAIAdapter.extract_system_prompt(agent),
+            tools=[CrewAIAdapter.extract_tools(tool) for tool in agent.tools or []],
             model=model,
             model_parameters=model_parameters,
             response_schema=None,
         )
 
-        guardrail = CrewAIAdapter._describe_guardrail(agent.guardrail)
+        guardrail = CrewAIAdapter.extract_guardrail(agent.guardrail)
 
         return AgentConfiguration(
             prompt=prompt,

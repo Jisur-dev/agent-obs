@@ -12,27 +12,31 @@ if TYPE_CHECKING:
     from ...service import VersioningService
 
 
+class AgentCreator:
 
-def create_agent(
-    service: VersioningService,
-    author: str = "crewai-integration",
-    message: str = "Agent created",
-    **agent_kwargs: Any,
-) -> Agent:
-    """Build a CrewAI Agent and save its configuration as a version.
+    def __init__(self):
+        pass
 
-    Args:
-        service (VersioningService): Service bound to this agent's repository.
-        author (str): Recorded as the version's author.
-        message (str): Recorded as the version's message.
-        **agent_kwargs (Any): Passed unchanged to crewai.Agent.
+    def create_agent(
+        service: VersioningService,
+        author: str = "crewai-integration",
+        message: str = "Agent created",
+        **agent_kwargs: Any,
+    ) -> Agent:
+        """Build a CrewAI Agent and save its configuration as a version.
 
-    Returns:
-        Agent: The real CrewAI Agent, not a wrapper.
-    """
-    from crewai import Agent
+        Args:
+            service (VersioningService): Service bound to this agent's repository.
+            author (str): Recorded as the version's author.
+            message (str): Recorded as the version's message.
+            **agent_kwargs (Any): Passed unchanged to crewai.Agent.
 
-    agent = Agent(**agent_kwargs)
-    configuration = CrewAIAdapter.to_agent_configuration(agent)
-    service.commit_if_changed(configuration, author=author, message=message)
-    return agent
+        Returns:
+            Agent: The real CrewAI Agent, not a wrapper.
+        """
+        from crewai import Agent
+
+        agent = Agent(**agent_kwargs)
+        configuration = CrewAIAdapter.to_agent_configuration(agent)
+        service.commit_if_changed(configuration, author=author, message=message)
+        return agent
