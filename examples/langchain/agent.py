@@ -40,6 +40,8 @@ TOOL SELECTION RULES:
    - Recent events or news
    - Information about websites or online resources
    - Facts that require internet research
+   -Trending Topics
+   -Country politics
 
 5. Do not use web search for simple mathematical
    calculations or unit conversions.

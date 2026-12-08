@@ -1,3 +1,5 @@
+
+
 class LangChainConfigurationAdapter:
     """Adapt LangChain objects to Jisur's configuration schema."""
 
