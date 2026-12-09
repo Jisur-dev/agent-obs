@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from unittest import result
+from typing import TYPE_CHECKING
 
-from regression import RegressionReport
+if TYPE_CHECKING:
+    from regression import RegressionReport
+
+ 
 
 
 @dataclass
@@ -23,7 +27,7 @@ class EvalResult:
 
     
 
-
+@dataclass
 class Evaluator:
     """Runs an evaluation set against a version and records the outcome linkage."""
 
@@ -88,3 +92,29 @@ class Evaluator:
         # PART 2 starts here. It compares two versions. It receives two names.
         # the new version (candidate) comes FIRST, the old one (baseline) second
         """Run a candidate version in shadow mode against the current baseline."""
+
+def human_agent(configuration, question):
+    print(f"\n[version: {configuration}]")
+    answer = input(f"Q: {question}\nYour answer: ")
+    return answer
+
+
+test_cases = [
+    {"question": "2+2?", "expected_output": "4"},
+    {"question": "capital of France?", "expected_output": "Paris"},
+]
+
+
+def main():
+    evaluator = Evaluator(test_cases=test_cases, agent=human_agent)
+
+    version_id = input("Enter a version name to test (e.g. v1): ")
+    evaluator.add_version(version_id, version_id)
+
+    result = evaluator.evaluate(version_id, version_id)
+
+    print("\nResult:", result)
+
+
+if __name__ == "__main__":
+    main()        
