@@ -103,5 +103,9 @@ class AgentConfiguration:
     guardrails: list[str] = field(default_factory=list)
     retry_policy: dict | None = None
     planner_configuration: dict | None = None
+    
+    framework: str = ""
+    framework_version: str = ""
+    framework_config: dict | None = None
   
 
