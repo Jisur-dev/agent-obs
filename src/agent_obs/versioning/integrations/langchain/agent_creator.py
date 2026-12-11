@@ -1,11 +1,9 @@
 """LangChain agent creation."""
 
+from types import SimpleNamespace
+
 from langchain.agents import create_agent
 
-from agent_obs.versioning.artifact import (
-    AgentConfiguration,
-    PromptArtifact,
-)
 from .adapter import LangChainConfigurationAdapter
 
 
@@ -14,6 +12,7 @@ class AgentCreator:
 
     def __init__(self, persistence):
         self.persistence = persistence
+       
 
     def create(
         self,
@@ -26,21 +25,12 @@ class AgentCreator:
 
         tools = list(tools) if tools is not None else []
 
-        configuration = LangChainConfigurationAdapter.extract(
+        agent_source = SimpleNamespace(
             model=model,
             tools=tools,
             system_prompt=system_prompt,
         )
-
-        prompt = PromptArtifact(
-            system_prompt=configuration["system_prompt"],
-            examples=configuration["examples"],
-            tools=configuration["tools"],
-            model=configuration["model"],
-            model_parameters=configuration["model_parameters"],
-        )
-
-        agent_configuration = AgentConfiguration(prompt=prompt)
+        agent_configuration = LangChainConfigurationAdapter().to_agent_configuration(agent_source)
 
         agent = create_agent(
             model=model,

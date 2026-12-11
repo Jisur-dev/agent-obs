@@ -18,7 +18,13 @@ from agent_obs.versioning.fingerprint import FingerprintComputer
 load_dotenv()
 
 model = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash-lite"
+    model="gemini-3.5-flash-lite",
+    temperature=0.2,        # Lower for deterministic tool selection
+    max_tokens=2048,        # Max output tokens (also supports max_output_tokens)
+    top_p=0.9,              # Nucleus sampling
+    top_k=40,               # Top-k sampling
+    timeout=60,             # Request timeout in seconds
+    max_retries=2,          # Automatic retries on transient errors
 )
 
 tools = TOOLS
@@ -85,7 +91,7 @@ print(configuration["system_prompt"])
 print("\nModel:")
 print(configuration["model"])
 
-print("\nModel parameters:")
+print("Model parameters:")
 print(configuration["model_parameters"])
 
 print("\nTools:")

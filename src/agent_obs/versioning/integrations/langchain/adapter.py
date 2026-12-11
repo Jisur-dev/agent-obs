@@ -1,10 +1,16 @@
 
+from typing import Any
 
-class LangChainConfigurationAdapter:
+from agent_obs.versioning.artifact import AgentConfiguration, PromptArtifact
+from agent_obs.versioning.integrations.base_adapter import (
+    BaseConfigurationAdapter,
+)
+
+
+class LangChainConfigurationAdapter(BaseConfigurationAdapter):
     """Adapt LangChain objects to Jisur's configuration schema."""
 
-    @staticmethod
-    def _extract_model(model: object) -> tuple[str, dict]:
+    def extract_model(self, model: object) -> tuple[str, dict[str, Any]]:
         """Extract serializable model information."""
 
         if model is None:
@@ -40,38 +46,48 @@ class LangChainConfigurationAdapter:
 
         return str(model_name), model_parameters
 
-    @staticmethod
-    def _extract_tool(tool: object) -> dict:
-        """Convert a LangChain tool into serializable metadata."""
+    def extract_tools(self, tools: list[Any]) -> list[dict[str, Any]]:
+        """Extract serializable metadata from LangChain tools."""
 
-        if isinstance(tool, dict):
-            return tool
+        extracted_tools = []
 
-        to_dict = getattr(tool, "to_dict", None)
-        if callable(to_dict):
-            return to_dict()
+        for tool in tools or []:
+            if isinstance(tool, dict):
+                extracted_tools.append(tool)
+                continue
 
-        return {
-            "name": getattr(tool, "name", type(tool).__name__),
-            "description": getattr(tool, "description", ""),
-            "args": getattr(tool, "args", {}),
-        }
+            to_dict = getattr(tool, "to_dict", None)
 
-    @staticmethod
-    def extract(model, tools=None, system_prompt=None) -> dict:
-        """Extract LangChain configuration into Jisur's schema."""
+            if callable(to_dict):
+                extracted_tools.append(to_dict())
+                continue
 
-        model_name, model_parameters = LangChainConfigurationAdapter._extract_model(
-            model
+            extracted_tools.append({
+                "name": getattr(tool, "name", type(tool).__name__),
+                "description": getattr(tool, "description", ""),
+                "args": getattr(tool, "args", {}),
+            })
+
+        return extracted_tools
+
+    def extract_system_prompt(self, agent: object) -> str:
+        """Extract the system prompt."""
+
+        return getattr(agent, "system_prompt", "") or ""
+
+    def to_agent_configuration(self, agent: object) -> AgentConfiguration:
+        """Convert LangChain configuration into Jisur's schema."""
+
+        model_name, model_parameters = self.extract_model(
+            getattr(agent, "model", None)
         )
 
-        return {
-            "system_prompt": system_prompt or "",
-            "examples": [],
-            "tools": [
-                LangChainConfigurationAdapter._extract_tool(tool)
-                for tool in (tools or [])
-            ],
-            "model": model_name,
-            "model_parameters": model_parameters,
-        }
+        prompt = PromptArtifact(
+            system_prompt=self.extract_system_prompt(agent),
+            examples=[],
+            tools=self.extract_tools(getattr(agent, "tools", []) or []),
+            model=model_name,
+            model_parameters=model_parameters,
+        )
+
+        return AgentConfiguration(prompt=prompt)
