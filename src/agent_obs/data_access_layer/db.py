@@ -55,8 +55,7 @@ def make_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
-    from . import models  # noqa: F401
-
+    from agent_obs.versioning import models  # noqa: F401
     Base.metadata.create_all(engine)
 
 

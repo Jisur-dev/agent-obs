@@ -1,5 +1,5 @@
 
-from agent_obs.versioning.dao import ConfigurationDAO, VersionDAO
+from agent_obs.data_access_layer.dao import ConfigurationDAO, VersionDAO
 from agent_obs.versioning.models import ConfigurationRow, VersionRow
 
 

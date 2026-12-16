@@ -6,8 +6,7 @@ from typing import Any
 from sqlalchemy import JSON, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .db import Base
-
+from agent_obs.data_access_layer.db import Base
 
 class ConfigurationRow(Base):
     __tablename__ = "configurations"

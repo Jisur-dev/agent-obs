@@ -5,8 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from .db import session_scope
-from .models import ConfigurationRow, VersionRow
-
+from agent_obs.versioning.models import ConfigurationRow, VersionRow
 
 class ConfigurationDAO:
     """Data access operations for agent configurations."""
@@ -14,11 +13,14 @@ class ConfigurationDAO:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def create(self, configuration: ConfigurationRow) -> int:
-        with session_scope(self.session_factory) as session:
+    def create(self,configuration: ConfigurationRow,session: Session | None = None,) -> int:
+        if session is not None:
             session.add(configuration)
             session.flush()
             return configuration.seq
+
+        with session_scope(self.session_factory) as session:
+            return self.create(configuration, session)
 
     def get(self, configuration_id: int) -> ConfigurationRow | None:
         with session_scope(self.session_factory) as session:
@@ -49,11 +51,14 @@ class VersionDAO:
     def __init__(self, session_factory: sessionmaker[Session]):
         self.session_factory = session_factory
 
-    def create(self, version: VersionRow) -> int:
-        with session_scope(self.session_factory) as session:
+    def create(self,version: VersionRow,session: Session | None = None,) -> int:
+        if session is not None:
             session.add(version)
             session.flush()
             return version.seq
+
+        with session_scope(self.session_factory) as session:
+            return self.create(version, session)
 
     def get(self, agent_id: str, version_id: str) -> VersionRow | None:
         with session_scope(self.session_factory) as session:

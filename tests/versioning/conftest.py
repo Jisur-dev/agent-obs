@@ -1,12 +1,12 @@
 
 import pytest
 
-from agent_obs.versioning.db import (
+from agent_obs.data_access_layer.db import (
     init_db,
     make_engine,
     make_session_factory,
 )
-from agent_obs.versioning.repository import SqliteVersionRepository
+from agent_obs.versioning.repository import VersionRepository
 
 
 @pytest.fixture
@@ -21,4 +21,4 @@ def factory():
 
 @pytest.fixture
 def repo(factory):
-    return SqliteVersionRepository("agent-1", factory)
+    return VersionRepository("agent-1", factory)
