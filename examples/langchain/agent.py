@@ -1,35 +1,64 @@
+from types import SimpleNamespace
 
-from langchain.agents import create_agent
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
+
 from tools import TOOLS
-
-from copy import deepcopy
-
+from agent_obs.versioning.artifact import AgentConfiguration, PromptArtifact
 from agent_obs.versioning.integrations.langchain import create_agent_obs
 from agent_obs.versioning.integrations.langchain.adapter import (
     LangChainConfigurationAdapter,
 )
-from agent_obs.versioning.artifact import (
-    AgentConfiguration,
-    PromptArtifact,
-)
 from agent_obs.versioning.fingerprint import FingerprintComputer
+
+
 load_dotenv()
 
-model = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash-lite",
-    temperature=0.2,        # Lower for deterministic tool selection
-    max_tokens=2048,        # Max output tokens (also supports max_output_tokens)
-    top_p=0.9,              # Nucleus sampling
-    top_k=40,               # Top-k sampling
-    timeout=60,             # Request timeout in seconds
-    max_retries=2,          # Automatic retries on transient errors
-)
 
-tools = TOOLS
+def export_configuration(configuration: AgentConfiguration) -> Path:
+    """Export the complete agent configuration to output.md."""
 
-system_prompt = """
+    output_path = Path(__file__).parent / "output.md"
+
+    full_configuration = json.dumps(
+        configuration.to_dict(),
+        indent=4,
+        ensure_ascii=False,
+        default=str,
+    )
+
+    markdown = f"""# Full Agent Configuration
+
+## Complete Configuration
+
+```json
+{full_configuration}
+```
+"""
+
+    output_path.write_text(markdown, encoding="utf-8")
+
+    return output_path
+
+
+def main() -> None:
+    # =====================================================
+    # 1. CONFIGURE LANGCHAIN
+    # =====================================================
+
+    model = ChatGoogleGenerativeAI(
+        model="gemini-3.5-flash-lite",
+        temperature=0.2,
+        max_tokens=2048,
+        top_p=0.9,
+        top_k=40,
+        timeout=60,
+        max_retries=2,
+    )
+
+    tools = TOOLS
+
+    system_prompt = """
 TOOL SELECTION RULES:
 
 1. Use scientific_calculator for mathematical expressions
@@ -41,13 +70,8 @@ TOOL SELECTION RULES:
 3. Use unit_converter when the user asks to convert
    between measurement units.
 
-4. Use web_search when the user asks for:
-   - Current information
-   - Recent events or news
-   - Information about websites or online resources
-   - Facts that require internet research
-   -Trending Topics
-   -Country politics
+4. Use web_search for current information, recent events,
+   websites, online resources, trending topics, and politics.
 
 5. Do not use web search for simple mathematical
    calculations or unit conversions.
@@ -55,49 +79,127 @@ TOOL SELECTION RULES:
 6. Never invent search results or claim you searched
    if you did not call the web_search tool.
 
-7. Explain which tool you used and present its result
-   clearly.
+7. Explain which tool you used and present its result clearly.
 """
 
+    # =====================================================
+    # 2. CREATE AGENT
+    # =====================================================
 
-# =========================================================
-# 1. CREATE AGENT WITH JISUR
-# =========================================================
+    agent = create_agent_obs(
+        model=model,
+        tools=tools,
+        system_prompt=system_prompt,
+    )
 
-agent = create_agent_obs(
-    model=model,
-    tools=tools,
-    system_prompt=system_prompt,
-)
+    print("\n========== AGENT CREATED ==========")
+    print(type(agent).__name__)
 
-print("\n========== AGENT CREATED ==========")
-print(type(agent).__name__)
+    # =====================================================
+    # 3. EXTRACT CONFIGURATION
+    # =====================================================
+
+    agent_source = SimpleNamespace(
+        model=model,
+        tools=tools,
+        system_prompt=system_prompt,
+    )
+
+    adapter = LangChainConfigurationAdapter()
+    configuration = adapter.to_agent_configuration(agent_source)
+
+    prompt = configuration.prompt
+
+    print("\n========== AGENT CONFIGURATION ==========")
+
+    print("\nSystem prompt:")
+    print(prompt.system_prompt)
+
+    print("\nModel:")
+    print(prompt.model)
+
+    print("\nModel parameters:")
+    for name, value in prompt.model_parameters.items():
+        print(f"- {name}: {value}")
+
+    print("\nTools:")
+    for tool in prompt.tools:
+        print(
+            f"- {tool.get('name', 'Unknown')}: "
+            f"{tool.get('description', '')}"
+        )
+
+    print("\nExamples:")
+    print(list(prompt.examples))
+
+    print("\n========== FULL CONFIGURATION ==========")
+    print(configuration.to_dict())
+
+    # =====================================================
+    # 4. COMPUTE FINGERPRINT
+    # =====================================================
+
+    fingerprint_computer = FingerprintComputer()
+
+    fingerprint = fingerprint_computer.compute(configuration)
+
+    print("\n========== CONFIGURATION FINGERPRINT ==========")
+    print(fingerprint)
+
+    # =====================================================
+    # 5. TEST FINGERPRINT DETERMINISM
+    # =====================================================
+
+    fingerprint_again = fingerprint_computer.compute(configuration)
+
+    assert fingerprint == fingerprint_again, (
+        "Identical configurations should produce identical fingerprints."
+    )
+
+    print("\nPASS: Identical configurations produce identical fingerprints.")
+
+    # =====================================================
+    # 6. TEST FINGERPRINT SENSITIVITY
+    # =====================================================
+
+    modified_prompt = PromptArtifact(
+        system_prompt=configuration.prompt.system_prompt + "\nBe concise.",
+        examples=configuration.prompt.examples,
+        tools=configuration.prompt.tools,
+        model=configuration.prompt.model,
+        model_parameters=configuration.prompt.model_parameters,
+        response_schema=configuration.prompt.response_schema,
+        safety_instructions=configuration.prompt.safety_instructions,
+        memory_template=configuration.prompt.memory_template,
+        retrieval_template=configuration.prompt.retrieval_template,
+    )
+
+    modified_configuration = AgentConfiguration(
+        prompt=modified_prompt,
+        tool_versions=configuration.tool_versions,
+        retrieval_strategy=configuration.retrieval_strategy,
+        memory_configuration=configuration.memory_configuration,
+        guardrails=configuration.guardrails,
+        retry_policy=configuration.retry_policy,
+        planner_configuration=configuration.planner_configuration,
+    )
+
+    modified_fingerprint = fingerprint_computer.compute(
+        modified_configuration
+    )
+
+    assert fingerprint != modified_fingerprint, (
+        "Changing the system prompt should change the fingerprint."
+    )
+
+    print("\nPASS: Changing the system prompt changes the fingerprint.")
+
+    print("\n========== FINAL RESULTS ==========")
+    print(f"Original fingerprint : {fingerprint}")
+    print(f"Modified fingerprint : {modified_fingerprint}")
+    print("Determinism test     : PASS")
+    print("Sensitivity test     : PASS")
 
 
-# =========================================================
-# 2. TEST CONFIGURATION EXTRACTION
-# =========================================================
-
-configuration = LangChainConfigurationAdapter.extract(
-    model=model,
-    tools=tools,
-    system_prompt=system_prompt,
-)
-
-print("\n========== EXTRACTED CONFIGURATION ==========")
-print("System prompt:")
-print(configuration["system_prompt"])
-
-print("\nModel:")
-print(configuration["model"])
-
-print("Model parameters:")
-print(configuration["model_parameters"])
-
-print("\nTools:")
-for tool_config in configuration["tools"]:
-    print(f"- {tool_config['name']}: {tool_config['description']}")
-
-
-
-
+if __name__ == "__main__":
+    main()
