@@ -113,6 +113,11 @@ class AgentConfiguration:
     guardrails: list[str] = field(default_factory=list)
     retry_policy: dict | None = None
     planner_configuration: dict | None = None
+    
+    framework: str = ""
+    framework_version: str = ""
+    framework_config: dict | None = None
+  
     def to_dict(self) -> dict:
         data = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "prompt"}
         data["prompt"] = self.prompt.to_dict()
