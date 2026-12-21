@@ -1,4 +1,3 @@
-
 import pytest
 
 from agent_obs.data_access_layer.db import (

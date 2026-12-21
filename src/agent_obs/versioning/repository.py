@@ -63,9 +63,7 @@ class VersionRepository(VersionStore):
         """Save a version, rejecting duplicate IDs and unknown parents."""
 
         if not self.check_version(version):
-            raise ValueError(
-                f"Version '{version.version_id}' already exists"
-            )
+            raise ValueError(f"Version '{version.version_id}' already exists")
 
         if version.parent_version_id is not None:
             parent = self.version_dao.get(
@@ -75,8 +73,7 @@ class VersionRepository(VersionStore):
 
             if parent is None:
                 raise ValueError(
-                    f"Parent version '{version.parent_version_id}' "
-                    "does not exist"
+                    f"Parent version '{version.parent_version_id}' does not exist"
                 )
 
         with session_scope(self.session_factory) as session:

@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 
 from agent_obs.data_access_layer.dao import ConfigurationDAO, VersionDAO
+=======
+from agent_obs.versioning.dao import ConfigurationDAO, VersionDAO
+>>>>>>> user-mouin/langchain_intergration
 from agent_obs.versioning.models import ConfigurationRow, VersionRow
 
 
@@ -29,6 +33,7 @@ def create_test_version(configuration):
 
 
 # ConfigurationDAO tests
+
 
 def test_configuration_dao_create_and_get(factory):
     dao = ConfigurationDAO(factory)
@@ -78,6 +83,7 @@ def test_configuration_dao_exists(factory):
 
 
 # VersionDAO tests
+
 
 def test_version_dao_create_and_get(factory):
     dao = VersionDAO(factory)

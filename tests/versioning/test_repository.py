@@ -1,8 +1,12 @@
 
 import pytest
 
+<<<<<<< HEAD
 from agent_obs.versioning.repository import Version, VersionRepository
+=======
+>>>>>>> user-mouin/langchain_intergration
 from agent_obs.versioning.artifact import AgentConfiguration, PromptArtifact
+from agent_obs.versioning.repository import SqliteVersionRepository, Version
 
 
 def make_config() -> AgentConfiguration:
@@ -21,7 +25,11 @@ def make_version(vid, parent=None, fp=None):
     return Version(
         version_id=vid,
         parent_version_id=parent,
+<<<<<<< HEAD
         configuration=make_config(),
+=======
+        configuration=make_config(),  # build a minimal AgentConfiguration here
+>>>>>>> user-mouin/langchain_intergration
         author="alice",
         message=f"commit {vid}",
         created_at=1_700_000_000.0,
@@ -86,6 +94,7 @@ def test_agents_are_isolated(factory):
 
 
 def test_data_survives_new_engine(tmp_path):
+<<<<<<< HEAD
     from agent_obs.data_access_layer.db import (
         init_db,
         make_engine,
@@ -95,6 +104,12 @@ def test_data_survives_new_engine(tmp_path):
     url = f"sqlite:///{tmp_path / 'v.db'}"
 
     for i in range(2):
+=======
+    from agent_obs.versioning.db import init_db, make_engine, make_session_factory
+
+    url = f"sqlite:///{tmp_path / 'v.db'}"
+    for i in range(2):  # two "process lifetimes"
+>>>>>>> user-mouin/langchain_intergration
         engine = make_engine(url)
         init_db(engine)
 
@@ -107,5 +122,8 @@ def test_data_survives_new_engine(tmp_path):
             repo.save(make_version("v1"))
         else:
             assert repo.get("v1").author == "alice"
+<<<<<<< HEAD
 
+=======
+>>>>>>> user-mouin/langchain_intergration
         engine.dispose()

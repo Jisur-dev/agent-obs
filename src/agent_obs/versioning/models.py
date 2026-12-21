@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from typing import Any
@@ -32,19 +31,11 @@ class ConfigurationRow(Base):
     prompt_response_schema: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
     )
-    prompt_safety_instructions: Mapped[Any | None] = mapped_column(
-        JSON, nullable=True
-    )
-    prompt_memory_template: Mapped[Any | None] = mapped_column(
-        JSON, nullable=True
-    )
-    prompt_retrieval_template: Mapped[Any | None] = mapped_column(
-        JSON, nullable=True
-    )
+    prompt_safety_instructions: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    prompt_memory_template: Mapped[Any | None] = mapped_column(JSON, nullable=True)
+    prompt_retrieval_template: Mapped[Any | None] = mapped_column(JSON, nullable=True)
 
-    versions: Mapped[list[VersionRow]] = relationship(
-        back_populates="configuration"
-    )
+    versions: Mapped[list[VersionRow]] = relationship(back_populates="configuration")
 
 
 class VersionRow(Base):
@@ -66,9 +57,7 @@ class VersionRow(Base):
         index=True,
     )
 
-    configuration: Mapped[ConfigurationRow] = relationship(
-        back_populates="versions"
-    )
+    configuration: Mapped[ConfigurationRow] = relationship(back_populates="versions")
 
     author: Mapped[str] = mapped_column(String(200))
     message: Mapped[str] = mapped_column(Text)

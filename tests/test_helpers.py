@@ -1,4 +1,6 @@
 from agent_obs.versioning.artifact import AgentConfiguration, PromptArtifact
+
+
 def make_configuration(
     prompt_overrides=None,
     **configuration_overrides,

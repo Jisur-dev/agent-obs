@@ -4,9 +4,8 @@ import time
 import uuid
 
 from .artifact import AgentConfiguration
-from .repository import Version, VersionStore
 from .fingerprint import FingerprintComputer
-
+from .repository import Version, VersionStore
 
 
 class VersioningService:
@@ -25,11 +24,7 @@ class VersioningService:
 
         latest = self.repository.get_latest()
 
-        parent_version_id = (
-            latest.version_id
-            if latest is not None
-            else None
-        )
+        parent_version_id = latest.version_id if latest is not None else None
 
         version = Version(
             version_id=str(uuid.uuid4()),
