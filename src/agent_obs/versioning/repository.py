@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-
+from typing import Protocol
+from ..data_access_layer.db import session_scope
 from .artifact import AgentConfiguration
-from .blame import FieldChange
+from ..data_access_layer.dao import ConfigurationDAO, VersionDAO
+from ..data_access_layer.mappers import (
+    configuration_to_row,
+    version_to_row,
+    version_to_domain,
+)
 
 
 @dataclass(frozen=True)
@@ -28,95 +34,93 @@ class ConfigurationDiff:
     changed_fields: dict[str, tuple[object, object]]
 
 
-class VersionRepository:
-    """Repository for storing and retrieving Version objects.
+class VersionStore(Protocol):
+    """Interface for persistent version repositories."""
 
-    The initial implementation uses in-memory storage and preserves
-    version insertion order to support retrieval of the latest saved
-    version.
-    """
+    agent_id: str
 
-    """Git-like operations under agent-friendly naming.
+    def save(self, version: Version) -> None: ...
 
-    commit -> "save version", branch -> "experiment", tag -> "label",
-    diff -> "configuration changes", revert -> "rollback".
-    """
+    def get(self, version_id: str) -> Version: ...
 
-    def __init__(self, agent_id: str, storage=None):
-        """Initialize the version repository.
+    def list_versions(self) -> list[Version]: ...
 
-        Args:
-            agent_id (str): The unique identifier of the agent associated
-                with this repository.
-            storage (dict): The initial implementation
-                uses in-memory storage.
-        """
+    def get_latest(self) -> Version | None: ...
+
+    def check_version(self, version: Version) -> bool: ...
+
+
+class VersionRepository(VersionStore):
+    """Repository for persistent agent configuration versions."""
+
+    def __init__(self, agent_id: str, session_factory):
         self.agent_id = agent_id
-        # Initial persistence strategy: in-memory storage.
-        self._versions: dict[str, Version] = {}
+        self.session_factory = session_factory
+        self.configuration_dao = ConfigurationDAO(session_factory)
+        self.version_dao = VersionDAO(session_factory)
 
-    def save(self, version: Version):
-        """Save a version in the in-memory repository.
+    def save(self, version: Version) -> None:
+        """Save a version, rejecting duplicate IDs and unknown parents."""
 
-        Args:
-            version (Version): The Version object to store.
-
-        Raises:
-            ValueError: If the version ID already exists or the specified
-                parent version does not exist.
-        """
         if not self.check_version(version):
             raise ValueError(
-                f"Version '{version.version_id}' already exists "
+                f"Version '{version.version_id}' already exists"
             )
 
-        self._versions[version.version_id] = version
+        if version.parent_version_id is not None:
+            parent = self.version_dao.get(
+                self.agent_id,
+                version.parent_version_id,
+            )
+
+            if parent is None:
+                raise ValueError(
+                    f"Parent version '{version.parent_version_id}' "
+                    "does not exist"
+                )
+
+        with session_scope(self.session_factory) as session:
+            configuration_row = configuration_to_row(version.configuration)
+
+            configuration_id = self.configuration_dao.create(
+                configuration_row,
+                session,
+            )
+
+            version_row = version_to_row(
+                self.agent_id,
+                version,
+                configuration_id,
+            )
+
+            self.version_dao.create(version_row, session)
 
     def get(self, version_id: str) -> Version:
-        """Retrieve a version by its ID.
+        """Retrieve a version belonging to this agent."""
 
-        Args:
-            version_id (str): The unique identifier of the version to retrieve.
+        row = self.version_dao.get(self.agent_id, version_id)
 
-        Returns:
-            The Version associated with the given ID.
-
-        Raises:
-            KeyError: If no version with the given ID exists.
-        """
-        return self._versions[version_id]
+        if row is None:
+            raise KeyError(version_id)
+    
+        return version_to_domain(row)
 
     def list_versions(self) -> list[Version]:
-        """Return all versions in their save order.
+        """Return this agent's versions in save order."""
 
-        Returns:
-            A list containing all versions stored in the repository,
-            ordered from oldest saved version to newest.
-        """
-        return list(self._versions.values())
+        rows = self.version_dao.list_by_agent(self.agent_id)
+        return [version_to_domain(row) for row in rows]
 
     def get_latest(self) -> Version | None:
-        """Return the most recently saved version.
+        """Return this agent's latest saved version, or None."""
 
-        Returns:
-            The latest Version according to save order, or None if the
-            repository contains no versions.
-        """
-        if not self._versions:
-            return None
-        else:
-            return list(self._versions.values())[-1]
+        row = self.version_dao.get_latest(self.agent_id)
+        return version_to_domain(row) if row is not None else None
 
     def check_version(self, version: Version) -> bool:
-        """Validate whether a version can be saved.
+        """Return whether this version ID is available for this agent."""
 
-        Args:
-            version (Version): The Version object to validate.
-
-        Returns:
-            True if the version can be saved, otherwise False.
-        """
-        if version.version_id in self._versions:
-            return False
-
-        return True
+        return not self.version_dao.exists(
+            self.agent_id,
+            version.version_id,
+        )
