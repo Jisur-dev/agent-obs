@@ -29,4 +29,3 @@ def test_repository_saves_complete_graph_after_execution():
 
     assert NodeType.AGENT in node_types
     assert NodeType.TOOL_CALL in node_types
-

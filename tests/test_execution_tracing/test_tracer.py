@@ -1,3 +1,4 @@
+
 import sys
 from pathlib import Path
 
@@ -8,7 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent_obs.tracing.trace_graph.enums import NodeType, EdgeType
 from agent_obs.tracing.tracer import Tracer
-from agent_obs.tracing.helpers.trace_node_helper import TraceNodeHelper
 from agent_obs.tracing.helpers.trace_edge_helper import TraceEdgeHelper
 
 
@@ -19,12 +19,11 @@ def tracer_instance():
 
 
 def test_trace_agent_execution_flow(tracer_instance):
-    """Test that @trace_agent creates a root node."""
-    @tracer_instance.trace_agent
-    def run_agent(query: str):
-        return f"Processed: {query}"
+    """Test that an agent trace creates a root node."""
 
-    result = run_agent("Test Query")
+    with tracer_instance.trace("run_agent", NodeType.AGENT) as node:
+        result = "Processed: Test Query"
+        node.set_output(result)
 
     assert result == "Processed: Test Query"
 
@@ -37,6 +36,7 @@ def test_trace_agent_execution_flow(tracer_instance):
     assert saved_node.node_type == NodeType.AGENT
     assert saved_node.parent_id is None
     assert saved_node.latency_ms >= 0
+    assert "run_agent" in saved_node.tags
 
     assert saved_node.node_id in graph.nodes
     assert graph.root_node_id == saved_node.node_id
@@ -45,13 +45,13 @@ def test_trace_agent_execution_flow(tracer_instance):
 def test_trace_tool_call_metadata(tracer_instance):
     """Test tool parameters, result, output, and node type."""
 
-    @tracer_instance.trace_tool_call
-    def multiply(a: int, b: int = 2):
-        return a * b
-
-    result = multiply(5, b=3)
-
-    assert result == 15
+    with tracer_instance.span(
+        NodeType.TOOL_CALL,
+        tool_parameters={"a": 5, "b": 3},
+    ) as node:
+        result = 5 * 3
+        node.tool_result = result
+        node.set_output(result)
 
     graph = tracer_instance.get_graph()
 
@@ -60,33 +60,22 @@ def test_trace_tool_call_metadata(tracer_instance):
     saved_node = next(iter(graph.nodes.values()))
 
     assert saved_node.node_type == NodeType.TOOL_CALL
-
-    tool_params = saved_node.tool_parameters
-
-    assert tool_params["a"] == 5
-    assert tool_params["b"] == 3
-
+    assert saved_node.tool_parameters == {"a": 5, "b": 3}
     assert saved_node.tool_result == 15
     assert saved_node.output_data == 15
     assert saved_node.latency_ms >= 0
 
 
 def test_trace_llm_call_metadata_extraction(tracer_instance):
-    """Test extracting model and temperature from decorator and kwargs."""
+    """Test LLM model and temperature metadata."""
 
-    @tracer_instance.trace_llm_call(model="gpt-4o-mini")
-    def generate_text(
-        prompt: str,
-        temperature: float = 0.7,
-    ):
-        return "Generated response"
-
-    result = generate_text(
-        "Hello",
+    with tracer_instance.span(
+        NodeType.LLM_CALL,
+        model="gpt-4o-mini",
         temperature=0.2,
-    )
-
-    assert result == "Generated response"
+    ) as node:
+        result = "Generated response"
+        node.set_output(result)
 
     graph = tracer_instance.get_graph()
 
@@ -104,42 +93,28 @@ def test_trace_llm_call_metadata_extraction(tracer_instance):
 def test_nested_execution_tree(tracer_instance):
     """Test automatic parent-child relationships."""
 
-    @tracer_instance.trace_tool_call
-    def fetch_data(item_id: str):
-        return f"Item {item_id}"
+    with tracer_instance.span(NodeType.AGENT) as agent_node:
 
-    @tracer_instance.trace_llm_call
-    def summarize(text: str):
-        return f"Summary of {text}"
+        with tracer_instance.span(
+            NodeType.TOOL_CALL,
+            tool_parameters={"item_id": "123"},
+        ) as tool_node:
+            data = "Item 123"
+            tool_node.tool_result = data
+            tool_node.set_output(data)
 
-    @tracer_instance.trace_agent
-    def agent_workflow(item_id: str):
-        data = fetch_data(item_id)
-        summary = summarize(data)
-        return summary
+        with tracer_instance.span(
+            NodeType.LLM_CALL,
+            model="gpt-4o-mini",
+        ) as llm_node:
+            summary = f"Summary of {data}"
+            llm_node.set_output(summary)
 
-    result = agent_workflow("123")
-
-    assert result == "Summary of Item 123"
+    assert summary == "Summary of Item 123"
 
     graph = tracer_instance.get_graph()
 
     assert len(graph.nodes) == 3
-
-    agent_node = next(
-        node for node in graph.nodes.values()
-        if node.node_type == NodeType.AGENT
-    )
-
-    tool_node = next(
-        node for node in graph.nodes.values()
-        if node.node_type == NodeType.TOOL_CALL
-    )
-
-    llm_node = next(
-        node for node in graph.nodes.values()
-        if node.node_type == NodeType.LLM_CALL
-    )
 
     assert agent_node.parent_id is None
     assert tool_node.parent_id == agent_node.node_id
@@ -159,15 +134,12 @@ def test_nested_execution_tree(tracer_instance):
 def test_exception_handling(tracer_instance):
     """Test that exceptions are recorded and re-raised."""
 
-    @tracer_instance.trace_tool_call
-    def failing_tool():
-        raise ValueError("Database connection failed")
-
     with pytest.raises(
         ValueError,
         match="Database connection failed",
     ):
-        failing_tool()
+        with tracer_instance.span(NodeType.TOOL_CALL):
+            raise ValueError("Database connection failed")
 
     graph = tracer_instance.get_graph()
 
@@ -182,14 +154,11 @@ def test_exception_handling(tracer_instance):
 
 
 def test_tool_exception_is_not_swallowed(tracer_instance):
-    """Test that the original tool exception reaches the caller."""
-
-    @tracer_instance.trace_tool_call
-    def divide_by_zero():
-        return 10 / 0
+    """Test that the original exception reaches the caller."""
 
     with pytest.raises(ZeroDivisionError):
-        divide_by_zero()
+        with tracer_instance.span(NodeType.TOOL_CALL):
+            10 / 0
 
     graph = tracer_instance.get_graph()
 
@@ -202,25 +171,15 @@ def test_tool_exception_is_not_swallowed(tracer_instance):
 
 
 def test_llm_runtime_parameters(tracer_instance):
-    """Test that LLM parameters can be captured from runtime kwargs."""
+    """Test that LLM runtime metadata is recorded."""
 
-    @tracer_instance.trace_llm_call
-    def call_llm(
-        prompt: str,
-        model: str = "default-model",
-        temperature: float = 0.5,
-        seed: int = 42,
-    ):
-        return "response"
-
-    result = call_llm(
-        "Hello",
+    with tracer_instance.span(
+        NodeType.LLM_CALL,
         model="test-model",
         temperature=0.3,
         seed=123,
-    )
-
-    assert result == "response"
+    ) as node:
+        node.set_output("response")
 
     graph = tracer_instance.get_graph()
 
@@ -230,20 +189,15 @@ def test_llm_runtime_parameters(tracer_instance):
     assert saved_node.model == "test-model"
     assert saved_node.temperature == 0.3
     assert saved_node.seed == 123
+    assert saved_node.output_data == "response"
 
 
 def test_edge_serialization(tracer_instance):
     """Test serialization and restoration of a parent-child edge."""
 
-    @tracer_instance.trace_tool_call
-    def tool():
-        return "tool result"
-
-    @tracer_instance.trace_agent
-    def workflow():
-        return tool()
-
-    workflow()
+    with tracer_instance.span(NodeType.AGENT):
+        with tracer_instance.span(NodeType.TOOL_CALL):
+            pass
 
     graph = tracer_instance.get_graph()
 
@@ -266,25 +220,25 @@ def test_edge_serialization(tracer_instance):
 
 
 def test_multiple_independent_executions(tracer_instance):
-    """Test that separate top-level calls create separate root nodes."""
+    """Test that separate executions create independent run graphs."""
 
-    @tracer_instance.trace_tool_call
-    def tool(value):
-        return value * 2
+    with tracer_instance.span(NodeType.TOOL_CALL) as first_node:
+        first_node.set_output(10)
 
-    first_result = tool(5)
-    second_result = tool(10)
+    first_graph = tracer_instance.get_graph()
 
-    assert first_result == 10
-    assert second_result == 20
+    with tracer_instance.span(NodeType.TOOL_CALL) as second_node:
+        second_node.set_output(20)
 
-    graph = tracer_instance.get_graph()
+    second_graph = tracer_instance.get_graph()
 
-    assert len(graph.nodes) == 2
+    assert first_graph.run_id != second_graph.run_id
 
-    saved_nodes = list(graph.nodes.values())
+    assert len(first_graph.nodes) == 1
+    assert len(second_graph.nodes) == 1
 
-    assert saved_nodes[0].parent_id is None
-    assert saved_nodes[1].parent_id is None
+    assert first_node.parent_id is None
+    assert second_node.parent_id is None
 
-    assert graph.validate_consistency()
+    assert first_graph.validate_consistency()
+    assert second_graph.validate_consistency()
