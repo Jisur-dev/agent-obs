@@ -7,6 +7,7 @@ from .trace_graph.execution_graph import ExecutionTree
 
 class TracingRepository(ABC):
     """Interface for persisting execution graphs."""
+    
 
     def save(self, graph: ExecutionTree) -> None:
         """Persist an execution graph."""

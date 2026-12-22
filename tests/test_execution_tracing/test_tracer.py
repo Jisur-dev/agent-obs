@@ -266,7 +266,7 @@ def test_edge_serialization(tracer_instance):
 
 
 def test_multiple_independent_executions(tracer_instance):
-    """Test that separate top-level calls create separate root nodes."""
+    """Test that separate top-level calls create separate graphs."""
 
     @tracer_instance.trace_tool_call
     def tool(value):
@@ -278,13 +278,15 @@ def test_multiple_independent_executions(tracer_instance):
     assert first_result == 10
     assert second_result == 20
 
-    graph = tracer_instance.get_graph()
+    graphs = list(tracer_instance.tracing_repository.graphs.values())
 
-    assert len(graph.nodes) == 2
+    assert len(graphs) == 2
 
-    saved_nodes = list(graph.nodes.values())
+    for graph in graphs:
+        assert len(graph.nodes) == 1
 
-    assert saved_nodes[0].parent_id is None
-    assert saved_nodes[1].parent_id is None
+        saved_node = next(iter(graph.nodes.values()))
 
-    assert graph.validate_consistency()
+        assert saved_node.parent_id is None
+        assert saved_node.node_type == NodeType.TOOL_CALL
+        assert graph.validate_consistency()

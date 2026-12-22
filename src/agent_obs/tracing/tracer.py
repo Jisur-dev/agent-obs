@@ -18,6 +18,9 @@ from . import run_context
 from .trace_graph.enums import NodeType
 from .trace_graph.trace_node import TraceNode
 from .tracing_repository import InMemoryTracingRepository
+from contextvars import ContextVar
+
+from .trace_graph.execution_graph import ExecutionTree
 
 
 _UNSET = object()
@@ -33,10 +36,18 @@ class SpanHandle:
 class Tracer:
     def __init__(self, tracing_repository: InMemoryTracingRepository | None = None):
         self.tracing_repository = (
-            tracing_repository
-            if tracing_repository is not None
-            else InMemoryTracingRepository()
+        tracing_repository
+        if tracing_repository is not None
+         else InMemoryTracingRepository()
+         
         )
+
+        self._last_graph: ContextVar[ExecutionTree | None] = ContextVar(
+            f"tracer_last_graph_{id(self)}",
+            default=None,
+        )
+
+        self.context = TracerContextFacade()
 
     # -- span lifecycle -----------------------------------------------------
 
@@ -99,14 +110,16 @@ class Tracer:
 
             if run.ref_count <= 0:
                 completed_run_id = run.run_id
+
                 try:
                     self.tracing_repository.save(run.graph)
+                    self._last_graph.set(run.graph)
                 finally:
                     run_context.clear()
 
         return completed_run_id
 
-    # -- context managers ---------------------------------------------------
+    #  context managers 
 
     @contextmanager
     def span(self, node_type: NodeType, **metadata: Any):
@@ -131,70 +144,41 @@ class Tracer:
                 node.tags.append(name)
             yield node
 
-    # -- decorators (kept for plain functions outside LangChain) -----------
-
-    def trace_tool_call(self, func: Callable | None = None, **metadata: Any) -> Callable:
-        def decorator(f: Callable) -> Callable:
-            @functools.wraps(f)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                span_meta = {**metadata, "input_data": {"args": args, "kwargs": kwargs}}
-                with self.span(NodeType.TOOL_CALL, **span_meta) as node:
-                    try:
-                        signature = inspect.signature(f)
-                        bound = signature.bind_partial(*args, **kwargs)
-                        bound.apply_defaults()
-                        node.tool_parameters = dict(bound.arguments)
-                    except (TypeError, ValueError):
-                        node.tool_parameters = {"args": args, "kwargs": kwargs}
-
-                    result = f(*args, **kwargs)
-                    node.tool_result = result
-                    node.set_output(result)
-                    return result
-            return wrapper
-
-        return decorator if func is None else decorator(func)
-
-    def trace_agent(self, func: Callable | None = None, **metadata: Any) -> Callable:
-        def decorator(f: Callable) -> Callable:
-            @functools.wraps(f)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                span_meta = {**metadata, "input_data": {"args": args, "kwargs": kwargs}}
-                with self.span(NodeType.AGENT, **span_meta) as node:
-                    result = f(*args, **kwargs)
-                    node.set_output(result)
-                    return result
-            return wrapper
-
-        return decorator if func is None else decorator(func)
-
-    def trace_llm_call(self, func: Callable | None = None, **metadata: Any) -> Callable:
-        def decorator(f: Callable) -> Callable:
-            @functools.wraps(f)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                span_meta = {
-                    **metadata,
-                    "input_data": {"args": args, "kwargs": kwargs},
-                    "model": metadata.get("model", kwargs.get("model")),
-                    "temperature": metadata.get("temperature", kwargs.get("temperature")),
-                    "seed": metadata.get("seed", kwargs.get("seed")),
-                    "retry_count": metadata.get("retry_count", 0),
-                }
-                with self.span(NodeType.LLM_CALL, **span_meta) as node:
-                    result = f(*args, **kwargs)
-                    node.set_output(result)
-                    return result
-            return wrapper
-
-        return decorator if func is None else decorator(func)
-
-    # -- inspection ---------------------------------------------------------
-
-    def get_graph(self):
-        """Return the graph of the *active* run, or None if no run is in flight.
-
-        After a run completes, retrieve it via ``tracing_repository.get(run_id)``.
-        The ``run_id`` is returned by ``finish_span`` when the run closes.
-        """
+    def get_graph(self) -> ExecutionTree | None:
+        """Return the active graph or the last completed graph."""
+        return self.graph
+    @property
+    def graph(self) -> ExecutionTree | None:
+        """Return the active graph or the last completed graph."""
         ctx = run_context.get_current()
-        return ctx.run.graph if ctx else None
+
+        if ctx is not None:
+            return ctx.run.graph
+
+        return self._last_graph.get()
+    
+    
+class TracerContextFacade:
+    """Compatibility layer for the previous Tracer.context API."""
+
+    def get_current_node(self) -> TraceNode | None:
+            ctx = run_context.get_current()
+
+            if ctx is None or not ctx.stack:
+                 return None
+
+            return ctx.stack[-1]
+
+    def push_node(self, node: TraceNode) -> None:
+        ctx = run_context.push(node)
+        ctx.run.graph.add_node(node)
+
+    def pop_node(self) -> TraceNode | None:
+        node = run_context.pop()
+
+        ctx = run_context.get_current()
+
+        if ctx is not None and not ctx.stack and ctx.run.ref_count <= 0:
+            run_context.clear()
+
+        return node

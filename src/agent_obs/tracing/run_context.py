@@ -13,6 +13,8 @@ import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+from contextlib import contextmanager
+from typing import Iterator
 
 from .trace_graph.execution_graph import ExecutionTree
 from .trace_graph.trace_node import TraceNode
@@ -56,10 +58,12 @@ def ensure() -> RunContext:
     """Return the current RunContext, creating a fresh run if none is active."""
     ctx = _current_run_ctx.get()
     if ctx is None:
+        run_id = str(uuid.uuid4())
+
         run = RunState(
-            run_id=str(uuid.uuid4()),
-            graph=ExecutionTree(),
-        )
+        run_id=run_id,
+        graph=ExecutionTree(run_id=run_id),
+)
         ctx = RunContext(run=run)
         _current_run_ctx.set(ctx)
     return ctx
@@ -95,3 +99,25 @@ def pop() -> TraceNode | None:
 
 def clear() -> None:
     _current_run_ctx.set(None)
+    
+
+
+_tracing_enabled: ContextVar[bool] = ContextVar(
+    "agent_obs_tracing_enabled",
+    default=False,
+)
+
+
+def is_tracing_enabled() -> bool:
+    """Return whether tracing is enabled in the current execution context."""
+    return _tracing_enabled.get()
+
+
+@contextmanager
+def tracing_scope() -> Iterator[None]:
+    """Temporarily enable tracing in the current execution context."""
+    token = _tracing_enabled.set(True)
+    try:
+        yield
+    finally:
+        _tracing_enabled.reset(token)
